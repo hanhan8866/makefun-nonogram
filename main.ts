@@ -71,7 +71,7 @@ backward[idx]=j===k&&s===slack?1:skip+step;const factor=forward[idx]/total;const
 const clipped=Math.max(-5,Math.min(5,updated));to[cell]=initial?clipped:0.52*clipped+0.48*to[cell];}}update(rounds,initial){const{search,rowMessages,colMessages}=this;if(initial){
 rowMessages.fill(0);colMessages.fill(0);}for(let r=0;r<rounds;r++){for(let i=0;i<search.height;i++)this.message(search.lines[i],colMessages,rowMessages,initial&&r===0);for(let i=search.height;i<search.lines.length;i++)
 this.message(search.lines[i],rowMessages,colMessages,initial&&r===0);if(search.work>=search.limit)break;}}}class Learning{search;cursor=0;depth=0;reasonEnd=0;marks=[0];origin;
-order;level;end;phase;seen;activity;bump=1;clauses=[];watches;beliefs;lastUpdate=-1;constructor(search){this.search=search;this.beliefs=new Beliefs(search);const n=search.grid.length;
+order;level;end;phase;seen;activity;bump=1;clauses=[];watches;beliefs;lastUpdate=-1;refreshEvery;refreshDepth;constructor(search,refreshEvery=24,refreshDepth=140){this.search=search;this.refreshEvery=refreshEvery;this.refreshDepth=refreshDepth;this.beliefs=new Beliefs(search);const n=search.grid.length;
 this.origin=new Int32Array(n);this.order=new Int32Array(n);this.level=new Int32Array(n);this.end=new Int32Array(n);this.phase=new Uint8Array(n);this.seen=new Uint8Array(n);this.activity=new Float64Array(n);
 this.watches=Array.from({length:2*n},()=>[]);}record(cell,value,reason,order){this.order[cell]=order;this.level[cell]=this.depth;this.origin[cell]=reason;this.end[cell]=this.reasonEnd;
 this.phase[cell]=value;}propagate(){const{search,watches,clauses}=this;const base=search.lines.length;while(this.cursor<search.size){const cell=search.trail[this.cursor++];const lit=(cell<<1)|(search.grid[cell]-1);
@@ -88,7 +88,7 @@ this.bump*=1.035;if(this.bump>1e10){for(let i=0;i<this.activity.length;i++)this.
 let highest=0,second=1;for(let i=1;i<learned.length;i++){const depth=level[learned[i]>>>1];if(depth>highest){highest=depth;second=i;}}this.depth=highest;search.undo(marks[highest+1]);
 const lit=learned[0];let reason=-1;if(learned.length>1){const next=learned[second];learned[second]=learned[1];learned[1]=next;const id=this.clauses.length;this.clauses.push(Int32Array.from(learned));
 this.watches[learned[0]].push(id);this.watches[learned[1]].push(id);reason=search.lines.length+id;}search.assign(lit>>>1,2-(lit&1),reason);}pick(){const s=this.search;const{grid,lines,row,col,width,height}=s;
-if(this.lastUpdate<0||(s.nodes-this.lastUpdate>=24&&this.depth<140)){this.beliefs.update(this.lastUpdate<0?8:3,this.lastUpdate<0);this.lastUpdate=s.nodes;}let best=-1,score=-Infinity,value=FILLED;
+if(this.lastUpdate<0||(s.nodes-this.lastUpdate>=this.refreshEvery&&this.depth<this.refreshDepth)){this.beliefs.update(this.lastUpdate<0?8:3,this.lastUpdate<0);this.lastUpdate=s.nodes;}let best=-1,score=-Infinity,value=FILLED;
 for(let cell=0;cell<grid.length;cell++){if(grid[cell])continue;const y=row[cell],x=col[cell],a=lines[y],b=lines[height+x];const nearby=Number(x===0||grid[cell-1]!==0)+Number(x+1===width||grid[cell+1]!==0)+
 Number(y===0||grid[cell-width]!==0)+Number(y+1===height||grid[cell+width]!==0);const pressure=(a.conflicts/a.unknown+b.conflicts/b.unknown);const activity=this.activity[cell]/this.bump;
 const jitter=(Math.imul(cell^0x4c76948e,0x9e3779b1)>>>20)/4096;const logOdds=this.beliefs.rowMessages[cell]+this.beliefs.colMessages[cell];const confidence=Math.abs(logOdds);const rank=52/a.unknown+52/b.unknown+1.4*nearby+
@@ -100,6 +100,15 @@ sinceRestart++;continue;}if(this.depth&&sinceRestart>=restart){s.undo(this.marks
 s.nodes++;s.assign(choice.cell,choice.value);}}}}function format(grid,width,height){let result='';for(let y=0;y<height;y++){for(let x=0;x<width;x++)result+=grid[y*width+x]===FILLED?'#':'.';
 result+='\n';}return result;}const input=process.env.MAKEFUN_INPUT_DIR??'/input';const output=process.env.MAKEFUN_OUTPUT_DIR??'/output';for(const id of readdirSync(input).sort()){
 const lines=readFileSync(join(input,id,'puzzle.txt'),'utf8').trimEnd().split(/\r?\n/);const[width,height]=lines[0].trim().split(/\s+/).map(Number);const clues=lines.slice(1).map(line=>line.trim().split(/\s+/).map(Number).filter(n=>n>0));
-const search=new Search(width,height,clues.slice(0,height),clues.slice(height));if(Math.max(width,height)>50){const status=new Learning(search).run(225_000_000);if(status===LIMIT)search.run(10_000_000,0);
+const rows=clues.slice(0,height),cols=clues.slice(height);let search=new Search(width,height,rows,cols);
+if(Math.max(width,height)>50){const status=new Learning(search).run(225_000_000);if(status===LIMIT&&search.run(10_000_000,0)===LIMIT){
+let solved=false;for(const[every,depth,budget]of[[24,450,160_000_000],[24,Infinity,190_000_000],[72,Infinity,600_000_000]]){
+const retry=new Search(width,height,rows,cols);if(new Learning(retry,every,depth).run(budget)===SOLVED){search=retry;solved=true;break;}}
+if(!solved){
+const rotated=new Search(height,width,cols.slice().reverse(),rows.map(clue=>clue.slice().reverse()));
+if(new Learning(rotated,48,Infinity).run(180_000_000)===SOLVED){
+for(let y=0;y<height;y++)for(let x=0;x<width;x++)search.grid[y*width+x]=rotated.grid[(width-1-x)*height+y];
+}}
+}
 }else{let status=search.run(24_000_000,0);if(status===LIMIT)status=new Learning(search).run(30_000_000);if(status===LIMIT)search.run(12_000_000,1);}mkdirSync(join(output,id),{recursive:true});
 writeFileSync(join(output,id,'solution.txt'),format(search.grid,width,height));}
